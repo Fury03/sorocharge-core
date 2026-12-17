@@ -435,14 +435,8 @@ impl<'a> MppClient<'a> {
             }
             let fee = i64::try_from(simulation.min_resource_fee)
                 .unwrap_or(i64::MAX)
-                // simulation.min_resource_fee is u64; i64::MAX is 9.2e18 while
-                // u64::MAX is 1.8e19, so the conversion can lose the top bit.
-                // However, realistic Stellar resource fees are always orders of
-                // magnitude below this ceiling. The unwrap_or(i64::MAX) ensures we
-                // never silently saturate to a wrong value; instead we get i64::MAX
-                // which will then fail the fee > ceiling check (since 2^63-1 > 50_000),
-                // causing the settlement to be refused rather than submitting a
-                // transaction with a spuriously high fee.
+                // min_resource_fee is u64; a value too large for i64 saturates to
+                // i64::MAX before the buffer is added.
                 .saturating_add(SETTLEMENT_FEE_BUFFER_STROOPS);
             let soroban_data = SorobanTransactionData::from_xdr_base64(
                 &simulation.transaction_data,
@@ -457,13 +451,11 @@ impl<'a> MppClient<'a> {
                 &signed,
                 payer_account_id,
                 next_seq,
-                u32::try_from(fee).unwrap_or(u32::MAX), // fee is i64 from the simulation + buffer. u32::MAX is 4.3e9
-                // stroops (~0.039 XLM). Real Stellar fees are typically
-                // < 10_000 stroops. unwrap_or(u32::MAX) ensures we never silently
-                // saturate a fee that's genuinely too high; the fee check above
-                // will already have refused such cases. If fee somehow exceeds
-                // u32::MAX (extremely unlikely), the transaction won't be
-                // submitted with a maximal fee rather than erroring out of band.
+                // This client applies no fee ceiling of its own (see issue #433).
+                // A fee that does not fit in u32 is clamped to u32::MAX
+                // (4,294,967,295 stroops, about 429.5 XLM), and the payer signs a
+                // transaction with that fee; no error is returned.
+                u32::try_from(fee).unwrap_or(u32::MAX),
                 soroban_data,
                 max_time_unix,
             )?;
