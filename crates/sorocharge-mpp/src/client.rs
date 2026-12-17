@@ -345,8 +345,10 @@ impl<'a> MppClient<'a> {
             .div_ceil(DEFAULT_ESTIMATED_LEDGER_SECONDS)
             .div_ceil(2);
         let valid_until_ledger =
-            // ledger_timeout is the result of dividing seconds_until_expiry by 10
-            // (5 estimated ledger seconds * 2 margin). The result should fit in
+            // ledger_timeout is computed in two steps, each rounding up:
+            // seconds_until_expiry is divided by the 5s ledger estimate to get
+            // the full allowance in ledgers, and that count is then halved for
+            // the margin described above. The result should fit in
             // u32 for any reasonable expiry, but we defensively cap at u32::MAX
             // rather than error out, since the downstream verify_entry check
             // against valid_until_ledger will catch any genuine overflow.
