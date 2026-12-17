@@ -587,13 +587,9 @@ impl<'a> Facilitator<'a> {
 
         let network_id = network_id_hash(&self.network_passphrase);
         let signed_envelope = sign_transaction(final_tx, self.signer, network_id)?;
-        let TransactionEnvelope::Tx(signed_v1) = &signed_envelope else {
-            unreachable!("sign_transaction always returns a v1 envelope")
-        };
-
         let response = self
             .rpc
-            .send_transaction_polling(&TransactionEnvelope::Tx(signed_v1.clone()))
+            .send_transaction_polling(&TransactionEnvelope::Tx(signed_envelope))
             .await
             .map_err(|e| X402Error::SettlementFailed {
                 reason: e.to_string(),
