@@ -248,15 +248,10 @@ impl<'a> MppClient<'a> {
         if first.status() == reqwest::StatusCode::OK {
             return Ok(first);
         }
-        if first.status() == reqwest::StatusCode::PAYMENT_REQUIRED {
-            // Protocol-level 402: continue with challenge handling below.
-        } else if first.status().is_server_error() {
-            // Transient 5xx: retry_get already handled backoff; if we're here,
-            // retries were exhausted.
-            return Err(MppError::UnexpectedStatus {
-                status: first.status().as_u16(),
-            });
-        } else {
+        // Only a 402 starts the payment flow. Any other status is an error,
+        // including 5xx: retry_get retries transport failures only and returns
+        // every HTTP response as is.
+        if first.status() != reqwest::StatusCode::PAYMENT_REQUIRED {
             return Err(MppError::UnexpectedStatus {
                 status: first.status().as_u16(),
             });
@@ -741,6 +736,38 @@ mod tests {
             matches!(result, Err(MppError::UnexpectedStatus { status }) if status == 404),
             "expected UnexpectedStatus with status 404, got {result:?}"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn server_error_status_is_returned_without_retrying() {
+        let rpc = MockRpc::spawn(CURRENT_LEDGER, ACCOUNT_SEQ_NUM).await;
+        let rpc_client = stellar_rpc_client::Client::new(&rpc.url).expect("rpc client");
+        let client = MppClient::new(&rpc_client, Duration::from_secs(5)).expect("client");
+        let signer = TestSigner::from_seed([0x44; 32]);
+
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let route_hits = hits.clone();
+        let mock_router = axum::Router::new().route(
+            "/resource",
+            axum::routing::get(move || {
+                route_hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async { axum::http::StatusCode::SERVICE_UNAVAILABLE }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, mock_router).await.unwrap();
+        });
+        let url = format!("http://{addr}/resource");
+
+        let result = client.get_with_payment(&url, &signer, NETWORK).await;
+
+        assert!(
+            matches!(result, Err(MppError::UnexpectedStatus { status }) if status == 503),
+            "expected UnexpectedStatus with status 503, got {result:?}"
+        );
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
